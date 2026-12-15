@@ -19,6 +19,8 @@ class MapToken {
     this.visibleToPlayers = true,
     this.hp,
     this.maxHp,
+    this.initiative,
+    this.initiativeAt,
   }) : id = id ?? newId();
 
   final String id;
@@ -35,6 +37,14 @@ class MapToken {
   final int? hp;
   final int? maxHp;
 
+  /// Initiative roll entered by the player/GM (null = not entered). Shown in
+  /// the battle-map initiative list; no turn tracking.
+  final int? initiative;
+
+  /// When [initiative] was entered (microseconds since epoch). Breaks ties:
+  /// whoever entered first sorts first.
+  final int? initiativeAt;
+
   factory MapToken.fromJson(Map<String, dynamic> json) {
     final charId = json['characterId'];
     return MapToken(
@@ -48,6 +58,12 @@ class MapToken {
       visibleToPlayers: readBool(json['visibleToPlayers'], true),
       hp: json['hp'] == null ? null : readInt(json['hp'], 0),
       maxHp: json['maxHp'] == null ? null : readInt(json['maxHp'], 0),
+      initiative: json['initiative'] == null
+          ? null
+          : readInt(json['initiative'], 0),
+      initiativeAt: json['initiativeAt'] == null
+          ? null
+          : readInt(json['initiativeAt'], 0),
     );
   }
 
@@ -62,6 +78,8 @@ class MapToken {
     'visibleToPlayers': visibleToPlayers,
     if (hp != null) 'hp': hp,
     if (maxHp != null) 'maxHp': maxHp,
+    if (initiative != null) 'initiative': initiative,
+    if (initiativeAt != null) 'initiativeAt': initiativeAt,
   };
 
   MapToken copyWith({
@@ -76,6 +94,9 @@ class MapToken {
     int? hp,
     int? maxHp,
     bool clearHp = false,
+    int? initiative,
+    int? initiativeAt,
+    bool clearInitiative = false,
   }) => MapToken(
     id: id ?? this.id,
     characterId: characterId ?? this.characterId,
@@ -87,5 +108,7 @@ class MapToken {
     visibleToPlayers: visibleToPlayers ?? this.visibleToPlayers,
     hp: clearHp ? null : (hp ?? this.hp),
     maxHp: clearHp ? null : (maxHp ?? this.maxHp),
+    initiative: clearInitiative ? null : (initiative ?? this.initiative),
+    initiativeAt: clearInitiative ? null : (initiativeAt ?? this.initiativeAt),
   );
 }

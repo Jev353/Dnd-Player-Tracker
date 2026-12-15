@@ -341,8 +341,20 @@ class MapController extends ChangeNotifier {
 
   bool get isInParty => isSynced;
 
+  /// How many rolls the roll log keeps.
+  static const int maxRollLog = 20;
+  final List<DiceRollEvent> _rollLog = [];
+
+  /// Recent rolls (yours and the party's), newest first. Memory only: it is
+  /// never saved or synced, so it clears when the app restarts.
+  List<DiceRollEvent> get rollLog => List.unmodifiable(_rollLog);
+
   void _handleIncomingDiceRoll(DiceRollEvent event) {
     if (_disposed || _activeRollToasts.any((e) => e.id == event.id)) return;
+    if (!_rollLog.any((e) => e.id == event.id)) {
+      _rollLog.insert(0, event);
+      if (_rollLog.length > maxRollLog) _rollLog.removeLast();
+    }
     _activeRollToasts.add(event);
     while (_activeRollToasts.length > _maxToasts) {
       _activeRollToasts.removeAt(0);
@@ -942,7 +954,15 @@ class MapController extends ChangeNotifier {
 
   /// Reveals a circle of [radius] around [center] (scene coordinates).
   /// Pushes are throttled while brushing; finish with [endReveal].
-  void revealArea(Offset center, [double? radius]) {
+  void revealArea(Offset center, [double? radius]) =>
+      _brushFog(center, radius, cover: false);
+
+  /// Puts fog back over a circle of [radius] around [center]. Mirror image of
+  /// [revealArea]: same brush size, same "Reveal To" target, same throttling.
+  void coverArea(Offset center, [double? radius]) =>
+      _brushFog(center, radius, cover: true);
+
+  void _brushFog(Offset center, double? radius, {required bool cover}) {
     if (!isGM) return;
     final scene = activeScene;
     if (scene == null || !scene.fogEnabled) return;
@@ -953,7 +973,19 @@ class MapController extends ChangeNotifier {
     _lastReveal = center;
     final rect = Rect.fromCircle(center: center, radius: r);
     final target = fogTargetCharacterId;
-    if (target == null) {
+    // Until a cover stroke is made, reveals go in the original lists (so older
+    // maps and clients behave exactly as before). After that every stroke is
+    // appended to the ordered edit list so later strokes win.
+    if (cover || scene.fogEdits.isNotEmpty) {
+      _replaceActive(
+        scene.copyWith(
+          fogEdits: [
+            ...scene.fogEdits,
+            FogEdit(rect: rect, cover: cover, target: target),
+          ],
+        ),
+      );
+    } else if (target == null) {
       _replaceActive(
         scene.copyWith(revealedRects: [...scene.revealedRects, rect]),
       );
@@ -969,7 +1001,6 @@ class MapController extends ChangeNotifier {
     }
     _schedulePush();
   }
-
   static const double minFogBrushRadius = 15.0;
   static const double maxFogBrushRadius = 250.0;
 
@@ -997,11 +1028,23 @@ class MapController extends ChangeNotifier {
     if (scene == null) return;
     final target = fogTargetCharacterId;
     if (target == null) {
-      _replaceActive(scene.copyWith(revealedRects: const []));
+      _replaceActive(
+        scene.copyWith(
+          revealedRects: const [],
+          fogEdits: [
+            for (final e in scene.fogEdits)
+              if (e.target != null) e,
+          ],
+        ),
+      );
     } else {
       _replaceActive(
         scene.copyWith(
           playerRevealedRects: {...scene.playerRevealedRects}..remove(target),
+          fogEdits: [
+            for (final e in scene.fogEdits)
+              if (e.target != target) e,
+          ],
         ),
       );
     }
@@ -1021,7 +1064,11 @@ class MapController extends ChangeNotifier {
     final scene = activeScene;
     if (scene == null) return;
     _replaceActive(
-      scene.copyWith(revealedRects: const [], playerRevealedRects: const {}),
+      scene.copyWith(
+        revealedRects: const [],
+        playerRevealedRects: const {},
+        fogEdits: const [],
+      ),
     );
     _pushNow();
   }
@@ -1135,6 +1182,48 @@ class MapController extends ChangeNotifier {
     _updateToken(
       scene,
       token.copyWith(visibleToPlayers: !token.visibleToPlayers),
+    );
+    _pushNow();
+  }
+
+  /// Sets (or clears, when [value] is null) a token's initiative roll.
+  /// Allowed for the GM, or for a player on their own token. Pushed as a
+  /// single-token patch so it can't clobber other changes.
+  void setTokenInitiative(
+    String tokenId,
+    int? value, {
+    required String? currentCharacterId,
+  }) {
+    final scene = activeScene;
+    if (scene == null) return;
+    final token = _findToken(scene, tokenId);
+    if (token == null || !_canMove(token, currentCharacterId)) return;
+    if (value == token.initiative) return;
+    final updated = value == null
+        ? token.copyWith(clearInitiative: true)
+        : token.copyWith(
+            initiative: value,
+            initiativeAt: DateTime.now().microsecondsSinceEpoch,
+          );
+    _updateToken(scene, updated);
+    if (_pendingTokens.containsKey(tokenId)) {
+      _pendingTokens[tokenId] = (scene.id, updated);
+    }
+    _pushTokenPatch(tokenId);
+  }
+
+  /// GM only. Clears every initiative number on the active scene.
+  void clearInitiative() {
+    if (!isGM) return;
+    final scene = activeScene;
+    if (scene == null) return;
+    _replaceActive(
+      scene.copyWith(
+        tokens: [
+          for (final t in scene.tokens)
+            t.initiative == null ? t : t.copyWith(clearInitiative: true),
+        ],
+      ),
     );
     _pushNow();
   }

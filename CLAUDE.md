@@ -119,6 +119,7 @@ Models: `Character`, `Weapon`, `InventoryItem`, `FeatureNote`, `Spell` / `SpellS
 - `copyWith` uses `x ?? this.x`, so you can't set a nullable field to null through it. Keep that in mind when adding nullable fields.
 - Map `Rect`s serialize as `{l,t,r,b}`. Fog reveals are drawn as **ovals** inscribed in those rects. `playerRevealedRects` is keyed by `characterId` (per-player reveals); `revealedRectsFor(...)` merges global and per-player rects.
 - `MapScene.fogPolygons` is reserved and unused; fog actually uses `revealedRects`.
+- **Cover brush.** `MapScene.fogEdits` (`models/fog_edit.dart`) is an ordered list of brush strokes applied on top of `revealedRects` / `playerRevealedRects`; each is a reveal or a cover (`FogEdit.cover`), with an optional `target` characterId; later strokes win. It lives in the scene JSON (no schema change) and is omitted when empty. `MapController._brushFog` writes reveals to the original lists until the first cover stroke, then everything goes to `fogEdits`. `isPointRevealed` / `isTokenFogged` and `FogOfWarPainter` all apply the edits in order. The three resets (`resetFog`, `resetTargetFog`) also clear matching edits. An older app build ignores `fogEdits` and would show covered areas as still revealed.
 - `MapScene.baseLayerId = 'base'` is the implicit layer backed by `imageUrl`; extra layers are `MapLayer`s. `imageUrl` may be a local path **or** a remote URL.
 - Enums persist by `.name` (`MapCategory`: world/town/battle) with a safe default for unknown values.
 - Dice: `DiceRollEvent.allowedDice = [2, 4, 6, 8, 10, 12, 20]`.
@@ -171,6 +172,7 @@ All tests use `flutter_test` and import via `package:dnd_tracker/...`.
 | `storage_test.dart` | Tolerant `fromJson`, model round-trips (weapons, proficiencies, bio), file save and `.bak` recovery, controller persistence. Uses a temp dir via `StorageService(overrideDirectory:)`. |
 | `dashboard_test.dart` | Dashboard layout / columns (widget test). |
 | `dice_roll_test.dart` | `DiceRollEvent` JSON round trip and message; `rollDice` bounds and toast limit. |
+| `map_cover_test.dart` | Cover (re-fog) brush: stroke ordering, per-target scoping, resets, JSON compatibility, re-covered tokens hidden from players. |
 | `map_fog_test.dart` | Fog reveal logic, brush clamping, global vs per-player fog, old-JSON compatibility, map modal/canvas widget tests. |
 | `map_gm_test.dart` (~530 lines) | GM claim / release / handoff / force takeover, restart reconnect, empty-remote safety, token survival across writers. Defines `FakeDb` and `FakeMapSync`. |
 
@@ -224,6 +226,8 @@ Hard rules:
 | Change autosave / party push timing | `CharacterController` constructor (`saveDelay`, `syncDelay`) |
 | Add a map feature (scene / token / fog / layer) | `models/map_*.dart` -> `MapController` -> `ui/widgets/map_canvas.dart` and `ui/modals/map_modal.dart` -> `test/map_*_test.dart` |
 | Change how maps sync | `services/map_sync_service.dart` plus `MapController._applyRemote` / `_pushNowImpl` (mind section 8) |
+| Touch the dice roll log (left panel) | `MapController.rollLog` / `maxRollLog` (20, newest first, memory only: never saved or synced, cleared on restart; filled in `_handleIncomingDiceRoll`, so it holds your rolls and the party's), panel in `ui/widgets/roll_log_panel.dart`, mounted in `map_modal.dart` on every scene type |
+| Touch the battle-map initiative list | `ui/widgets/initiative_panel.dart` (`initiativeEntries` holds the sort + visibility rules: GM sees all; players skip hidden and fogged tokens; ties by `MapToken.initiativeAt`), `MapToken.initiative`, `MapController.setTokenInitiative` / `clearInitiative`. No turn tracking. Panel is mounted in `map_modal.dart` for battle scenes only. Fog test is the shared `isTokenFogged` in `map_canvas.dart`. |
 | Touch map tools (ruler, pings, monster HP) | Ruler/ping drawing in `ui/widgets/map_overlays.dart`; gestures in `map_canvas.dart`; pings are broadcast-only (`MapController.sendPing`, `MapSyncService.broadcastPing`, never persisted); token HP is `MapToken.hp/maxHp`, shown only when `isGM` as a `current/max` badge under the token (UI-level hiding, still present in the synced JSON); tests in `test/map_tools_test.dart` |
 | Change the theme | `ui/app_theme.dart` |
 | Change local save format or location | `services/storage_service.dart` (mind sections 5 and 11; needs a migration) |

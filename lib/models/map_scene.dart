@@ -1,8 +1,11 @@
 import 'dart:ui' show Rect;
 
+import 'fog_edit.dart';
 import 'json_helpers.dart';
 import 'map_layer.dart';
 import 'map_token.dart';
+
+export 'fog_edit.dart' show FogEdit;
 
 enum MapCategory { world, town, battle }
 
@@ -21,8 +24,10 @@ class MapScene {
     this.fogEnabled = false,
     List<Rect>? revealedRects,
     this.playerRevealedRects = const {},
+    List<FogEdit>? fogEdits,
   }) : id = id ?? newId(),
        revealedRects = revealedRects ?? [],
+       fogEdits = fogEdits ?? [],
        layers = layers ?? [],
        tokens = tokens ?? [],
        fogPolygons = fogPolygons ?? [];
@@ -58,6 +63,25 @@ class MapScene {
 
   /// Areas revealed only to one player, keyed by characterId.
   final Map<String, List<Rect>> playerRevealedRects;
+
+  /// Brush strokes made after fog edits began, in the order they were made
+  /// (later wins). Applied on top of [revealedRects] / [playerRevealedRects],
+  /// which stay as the base layer so older maps load unchanged.
+  final List<FogEdit> fogEdits;
+
+  /// [fogEdits] that apply to a viewer, in order: global ones plus the
+  /// relevant player's.
+  List<FogEdit> fogEditsFor({
+    String? characterId,
+    String? gmTargetCharacterId,
+    required bool isGM,
+  }) {
+    final key = isGM ? gmTargetCharacterId : characterId;
+    return [
+      for (final e in fogEdits)
+        if (e.target == null || e.target == key) e,
+    ];
+  }
 
   /// Rects visible to a viewer: global reveals plus the relevant player's.
   List<Rect> revealedRectsFor({
@@ -138,6 +162,7 @@ class MapScene {
         for (final e in readMap(json['playerRevealedRects']).entries)
           e.key.toString(): readList(e.value).map(_rectFrom).toList(),
       },
+      fogEdits: readList(json['fogEdits']).map(FogEdit.fromJson).toList(),
     );
   }
 
@@ -160,6 +185,7 @@ class MapScene {
       for (final e in playerRevealedRects.entries)
         e.key: e.value.map(_rectToJson).toList(),
     },
+    if (fogEdits.isNotEmpty) 'fogEdits': fogEdits.map((e) => e.toJson()).toList(),
   };
 
   MapScene copyWith({
@@ -176,6 +202,7 @@ class MapScene {
     bool? fogEnabled,
     List<Rect>? revealedRects,
     Map<String, List<Rect>>? playerRevealedRects,
+    List<FogEdit>? fogEdits,
   }) => MapScene(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -190,5 +217,6 @@ class MapScene {
     fogEnabled: fogEnabled ?? this.fogEnabled,
     revealedRects: revealedRects ?? this.revealedRects,
     playerRevealedRects: playerRevealedRects ?? this.playerRevealedRects,
+    fogEdits: fogEdits ?? this.fogEdits,
   );
 }

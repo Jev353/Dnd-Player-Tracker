@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../models/fog_edit.dart' show isPointRevealed;
 import '../../models/map_scene.dart';
 import '../../models/map_token.dart';
 import '../../models/ping_event.dart';
@@ -20,6 +21,37 @@ Color parseHexColor(String hex) {
   return value == null ? const Color(0xFFD4AF37) : Color(value);
 }
 
+/// True when [token] sits under fog (its center is outside every revealed
+/// area). A player's own token is never treated as fogged. Shared by the
+/// canvas and the initiative list so fog can't be bypassed by either.
+bool isTokenFogged(
+  MapScene scene,
+  MapToken token, {
+  required String? currentCharacterId,
+  required String? gmTargetCharacterId,
+  required bool isGM,
+}) {
+  if (!scene.fogEnabled) return false;
+  final own =
+      token.characterId != null && token.characterId == currentCharacterId;
+  if (own) return false;
+  final half = scene.gridSize * token.size / 2;
+  final center = Offset(token.x + half, token.y + half);
+  final rects = scene.revealedRectsFor(
+    characterId: currentCharacterId,
+    gmTargetCharacterId: gmTargetCharacterId,
+    isGM: isGM,
+  );
+  // Revealed areas are drawn as ovals inscribed in their rects; cover
+  // strokes made later put fog back over them.
+  final edits = scene.fogEditsFor(
+    characterId: currentCharacterId,
+    gmTargetCharacterId: gmTargetCharacterId,
+    isGM: isGM,
+  );
+  return !isPointRevealed(center, rects, edits);
+}
+
 String _initials(String label) {
   final parts = label.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
   if (parts.isEmpty) return '?';
@@ -35,6 +67,7 @@ class MapCanvas extends StatefulWidget {
     required this.currentCharacterId,
     this.onTokenMenu,
     this.revealMode = false,
+    this.coverMode = false,
     this.measureMode = false,
     this.pingerName = '',
     this.playerHp,
@@ -53,6 +86,9 @@ class MapCanvas extends StatefulWidget {
   /// GM "Reveal Area" brush: dragging on the map clears fog.
   final bool revealMode;
 
+  /// GM "Cover Area" brush: dragging on the map puts fog back.
+  final bool coverMode;
+
   final MapScene scene;
   final MapController mapController;
   final String? currentCharacterId;
@@ -68,6 +104,12 @@ class _MapCanvasState extends State<MapCanvas> {
   final TransformationController _transform = TransformationController();
   Offset? _measureStart;
   Offset? _measureEnd;
+
+  /// A GM fog brush (reveal or cover) is active and owns the drag.
+  bool get _brushing =>
+      (widget.revealMode || widget.coverMode) &&
+      widget.mapController.isGM &&
+      widget.scene.fogEnabled;
 
   bool get _measuring => widget.measureMode && widget.scene.gridEnabled;
 
@@ -132,30 +174,13 @@ class _MapCanvasState extends State<MapCanvas> {
   /// True when [token] sits under fog (its center is outside every revealed
   /// area). Players must get no tooltip or hit-testing for such tokens.
   /// A player's own token is never treated as fogged.
-  bool _isFogged(MapScene scene, MapToken token) {
-    if (!scene.fogEnabled) return false;
-    final own =
-        token.characterId != null &&
-        token.characterId == widget.currentCharacterId;
-    if (own) return false;
-    final half = scene.gridSize * token.size / 2;
-    final center = Offset(token.x + half, token.y + half);
-    final rects = scene.revealedRectsFor(
-      characterId: widget.currentCharacterId,
-      gmTargetCharacterId: widget.mapController.fogTargetCharacterId,
-      isGM: widget.mapController.isGM,
-    );
-    for (final r in rects) {
-      // Revealed areas are drawn as ovals inscribed in their rects.
-      final rx = r.width / 2;
-      final ry = r.height / 2;
-      if (rx <= 0 || ry <= 0) continue;
-      final dx = (center.dx - r.center.dx) / rx;
-      final dy = (center.dy - r.center.dy) / ry;
-      if (dx * dx + dy * dy <= 1) return false;
-    }
-    return true;
-  }
+  bool _isFogged(MapScene scene, MapToken token) => isTokenFogged(
+    scene,
+    token,
+    currentCharacterId: widget.currentCharacterId,
+    gmTargetCharacterId: widget.mapController.fogTargetCharacterId,
+    isGM: widget.mapController.isGM,
+  );
 
   /// HP to show under [token], or null for none. Player tokens use the live
   /// character sheet and show to everyone; monsters use the token's own HP
@@ -175,23 +200,22 @@ class _MapCanvasState extends State<MapCanvas> {
     final barColor = frac > 0.5
         ? Colors.green
         : (frac > 0.25 ? Colors.orange : Colors.red);
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: Colors.black87,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: barColor, width: 1.5),
-        ),
-        child: Text(
-          '$hp/$max',
-          maxLines: 1,
-          softWrap: false,
-          style: TextStyle(
-            color: barColor,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-          ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.black87,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: barColor, width: 1.5),
+      ),
+      child: Text(
+        '$hp/$max',
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.visible,
+        style: TextStyle(
+          color: barColor,
+          fontSize: 18,
+          fontWeight: FontWeight.bold,
         ),
       ),
     );
@@ -262,11 +286,19 @@ class _MapCanvasState extends State<MapCanvas> {
                 ),
                 // Player HP: everyone. Monster HP: GM only (see _hpFor).
                 if (_hpFor(token) case final value?)
+                  // Exactly as wide as the token, hanging just below it. The
+                  // badge keeps its full size when it fits and scales down
+                  // (never up) when it is wider than the token, so it is
+                  // never clipped and never wider than the token circle.
                   Positioned(
                     left: 0,
-                    right: 0,
-                    bottom: -14,
-                    child: _hpBar(value),
+                    width: diameter,
+                    top: diameter - 4,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.topCenter,
+                      child: _hpBar(value),
+                    ),
                   ),
                 if (ghost)
                   const Positioned(
@@ -292,8 +324,7 @@ class _MapCanvasState extends State<MapCanvas> {
     return InteractiveViewer(
       transformationController: _transform,
       // The brush needs the drag; zooming still works while revealing.
-      panEnabled:
-          !(widget.revealMode && mc.isGM && scene.fogEnabled) && !_measuring,
+      panEnabled: !_brushing && !_measuring,
       constrained: false,
       minScale: 0.1,
       maxScale: 4.0,
@@ -335,12 +366,17 @@ class _MapCanvasState extends State<MapCanvas> {
                       isGM: mc.isGM,
                     ),
                     isGM: mc.isGM,
+                    edits: scene.fogEditsFor(
+                      characterId: widget.currentCharacterId,
+                      gmTargetCharacterId: mc.fogTargetCharacterId,
+                      isGM: mc.isGM,
+                    ),
                   ),
                 ),
               ),
             ),
           // GM brush: captures drags while in reveal mode.
-          if (widget.revealMode && mc.isGM && scene.fogEnabled)
+          if (_brushing)
             Positioned.fill(
               child: MouseRegion(
                 cursor: SystemMouseCursors.precise,
@@ -438,6 +474,10 @@ class _MapCanvasState extends State<MapCanvas> {
 
   /// Reveals a circle under the brush using the GM's chosen brush size.
   void _reveal(Offset scenePosition) {
-    widget.mapController.revealArea(scenePosition);
+    if (widget.coverMode) {
+      widget.mapController.coverArea(scenePosition);
+    } else {
+      widget.mapController.revealArea(scenePosition);
+    }
   }
 }

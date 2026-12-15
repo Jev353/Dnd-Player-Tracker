@@ -6,6 +6,8 @@ import '../../models/map_token.dart';
 import '../../state/character_controller.dart';
 import '../../state/map_controller.dart';
 import '../widgets/dice_roll_toast_overlay.dart';
+import '../widgets/initiative_panel.dart';
+import '../widgets/roll_log_panel.dart';
 import '../widgets/map_canvas.dart';
 import 'dice_roller_dialog.dart';
 import 'map_dialogs.dart';
@@ -50,8 +52,17 @@ class _MapModalState extends State<MapModal> {
   /// GM "Reveal Area" brush is active.
   bool _revealMode = false;
 
+  /// GM "Cover Area" brush (puts fog back) is active.
+  bool _coverMode = false;
+
   /// Ruler tool is active (only takes effect on gridded maps).
   bool _measureMode = false;
+
+  /// Initiative list (battle maps) is expanded.
+  bool _initiativeOpen = true;
+
+  /// Roll log (left side) is expanded.
+  bool _rollLogOpen = true;
 
   MapController get _map => widget.mapController;
   CharacterController get _chars => widget.characterController;
@@ -319,7 +330,10 @@ class _MapModalState extends State<MapModal> {
                 onSelected: _map.activeScene?.gridEnabled == true
                     ? (v) => setState(() {
                         _measureMode = v;
-                        if (v) _revealMode = false;
+                        if (v) {
+                          _revealMode = false;
+                          _coverMode = false;
+                        }
                       })
                     : null,
               ),
@@ -518,7 +532,12 @@ class _MapModalState extends State<MapModal> {
           value: scene.fogEnabled,
           onChanged: (v) {
             _map.setFogEnabled(v);
-            if (!v) setState(() => _revealMode = false);
+            if (!v) {
+              setState(() {
+                _revealMode = false;
+                _coverMode = false;
+              });
+            }
           },
         ),
       ],
@@ -530,7 +549,22 @@ class _MapModalState extends State<MapModal> {
         selected: _revealMode,
         onSelected: (v) => setState(() {
           _revealMode = v;
-          if (v) _measureMode = false;
+          if (v) {
+            _measureMode = false;
+            _coverMode = false;
+          }
+        }),
+      ),
+      FilterChip(
+        avatar: const Icon(Icons.cloud, size: 16),
+        label: const Text('Cover Area (drag)'),
+        selected: _coverMode,
+        onSelected: (v) => setState(() {
+          _coverMode = v;
+          if (v) {
+            _measureMode = false;
+            _revealMode = false;
+          }
         }),
       ),
       Row(
@@ -628,6 +662,26 @@ class _MapModalState extends State<MapModal> {
         listenable: Listenable.merge([_map, _chars]),
         builder: (context, _) {
           final scene = _map.activeScene;
+          final Widget canvas = scene == null
+              ? Center(
+                  child: Text(
+                    _map.isGM
+                        ? 'No scenes yet. Add a map scene to begin.'
+                        : 'Waiting for the GM to push a scene...',
+                  ),
+                )
+              : MapCanvas(
+                  key: ValueKey(scene.id),
+                  scene: scene,
+                  mapController: _map,
+                  currentCharacterId: _chars.active?.id,
+                  onTokenMenu: _tokenMenu,
+                  revealMode: _revealMode,
+                  coverMode: _coverMode,
+                  measureMode: _measureMode,
+                  playerHp: _playerHp,
+                  pingerName: _map.isGM ? 'DM' : (_chars.active?.name ?? ''),
+                );
           return Stack(
             children: [
               Column(
@@ -636,27 +690,29 @@ class _MapModalState extends State<MapModal> {
                   if (_map.isGM) _gmToolbar(context),
                   Expanded(
                     child: ClipRect(
-                      child: scene == null
-                          ? Center(
-                              child: Text(
-                                _map.isGM
-                                    ? 'No scenes yet. Add a map scene to begin.'
-                                    : 'Waiting for the GM to push a scene...',
-                              ),
-                            )
-                          : MapCanvas(
-                              key: ValueKey(scene.id),
+                      child: Row(
+                        children: [
+                          RollLogPanel(
+                            rolls: _map.rollLog,
+                            open: _rollLogOpen,
+                            onToggle: () => setState(
+                              () => _rollLogOpen = !_rollLogOpen,
+                            ),
+                          ),
+                          Expanded(child: ClipRect(child: canvas)),
+                          if (scene != null &&
+                              scene.category == MapCategory.battle)
+                            InitiativePanel(
                               scene: scene,
                               mapController: _map,
                               currentCharacterId: _chars.active?.id,
-                              onTokenMenu: _tokenMenu,
-                              revealMode: _revealMode,
-                              measureMode: _measureMode,
-                              playerHp: _playerHp,
-                              pingerName: _map.isGM
-                                  ? 'DM'
-                                  : (_chars.active?.name ?? ''),
+                              open: _initiativeOpen,
+                              onToggle: () => setState(
+                                () => _initiativeOpen = !_initiativeOpen,
+                              ),
                             ),
+                        ],
+                      ),
                     ),
                   ),
                 ],

@@ -292,7 +292,9 @@ class MapSyncService {
         'party_code': code,
         'gm_id': clientId,
         'active_scene_id': activeSceneId,
-        'scenes': (scenes ?? const <MapScene>[]).map((s) => s.toJson()).toList(),
+        'scenes': (scenes ?? const <MapScene>[])
+            .map((s) => s.toJson())
+            .toList(),
         'updated_at': now,
       });
       return true;
@@ -315,6 +317,7 @@ class MapSyncService {
     activeSceneId: activeSceneId,
     scenes: scenes,
   );
+
   /// Refreshes `updated_at` so an active GM's seat is never stale.
   Future<void> touchGmHeartbeat(
     String partyCode,
