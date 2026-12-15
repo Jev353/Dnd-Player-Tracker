@@ -204,6 +204,87 @@ void main() {
     });
   });
 
+  group('initiative panel HP editing', () {
+    late MapController mc;
+    late MapToken orc;
+    late MapToken hero;
+
+    setUp(() {
+      mc = MapController();
+      mc.setPartySession(partyCode: MapController.localPartyCode, isGM: true);
+      mc.addScene(MapScene(name: 'Battle', category: MapCategory.battle));
+      orc = MapToken(label: 'Orc');
+      hero = MapToken(label: 'Hero', characterId: 'c1');
+      mc.addToken(orc);
+      mc.addToken(hero);
+      mc.setTokenHp(orc.id, hp: 7, maxHp: 15);
+    });
+
+    tearDown(() => mc.dispose());
+
+    Future<void> show(WidgetTester tester) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              InitiativePanel(
+                scene: mc.activeScene!,
+                mapController: mc,
+                currentCharacterId: null,
+                open: true,
+                onToggle: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('GM sees HP fields for monsters, not player tokens', (
+      tester,
+    ) async {
+      await show(tester);
+      expect(find.byKey(ValueKey('hp-cur-${orc.id}')), findsOneWidget);
+      expect(find.byKey(ValueKey('hp-max-${orc.id}')), findsOneWidget);
+      expect(find.byKey(ValueKey('hp-cur-${hero.id}')), findsNothing);
+      expect(find.text('7'), findsOneWidget);
+      expect(find.text('15'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('editing the fields updates the monster HP', (tester) async {
+      await show(tester);
+      await tester.enterText(find.byKey(ValueKey('hp-cur-${orc.id}')), '3');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      var t = mc.activeScene!.tokens.firstWhere((x) => x.id == orc.id);
+      expect(t.hp, 3);
+      expect(t.maxHp, 15);
+
+      await tester.enterText(find.byKey(ValueKey('hp-max-${orc.id}')), '20');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      t = mc.activeScene!.tokens.firstWhere((x) => x.id == orc.id);
+      expect(t.hp, 3);
+      expect(t.maxHp, 20);
+
+      // Clearing max stops tracking HP.
+      await tester.enterText(find.byKey(ValueKey('hp-max-${orc.id}')), '');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      t = mc.activeScene!.tokens.firstWhere((x) => x.id == orc.id);
+      expect(t.maxHp, isNull);
+    });
+
+    testWidgets('players never get HP fields', (tester) async {
+      mc.isGM = false;
+      await show(tester);
+      expect(find.byKey(ValueKey('hp-cur-${orc.id}')), findsNothing);
+      expect(find.text('HP '), findsNothing);
+    });
+  });
+
+
 
   testWidgets('HP badge is never clipped on tiny tokens', (tester) async {
     final mc = MapController();
