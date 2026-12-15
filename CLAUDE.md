@@ -224,6 +224,7 @@ Hard rules:
 | Change autosave / party push timing | `CharacterController` constructor (`saveDelay`, `syncDelay`) |
 | Add a map feature (scene / token / fog / layer) | `models/map_*.dart` -> `MapController` -> `ui/widgets/map_canvas.dart` and `ui/modals/map_modal.dart` -> `test/map_*_test.dart` |
 | Change how maps sync | `services/map_sync_service.dart` plus `MapController._applyRemote` / `_pushNowImpl` (mind section 8) |
+| Touch map tools (ruler, pings, monster HP) | Ruler/ping drawing in `ui/widgets/map_overlays.dart`; gestures in `map_canvas.dart`; pings are broadcast-only (`MapController.sendPing`, `MapSyncService.broadcastPing`, never persisted); token HP is `MapToken.hp/maxHp`, shown only when `isGM` as a `current/max` badge under the token (UI-level hiding, still present in the synced JSON); tests in `test/map_tools_test.dart` |
 | Change the theme | `ui/app_theme.dart` |
 | Change local save format or location | `services/storage_service.dart` (mind sections 5 and 11; needs a migration) |
 | Add a Supabase table or RPC | New file in `supabase/migrations/`, plus a graceful fallback in Dart |

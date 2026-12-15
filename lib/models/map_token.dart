@@ -17,6 +17,8 @@ class MapToken {
     this.size = 1.0,
     this.colorHex = '#D4AF37',
     this.visibleToPlayers = true,
+    this.hp,
+    this.maxHp,
   }) : id = id ?? newId();
 
   final String id;
@@ -27,6 +29,11 @@ class MapToken {
   final double size;
   final String colorHex;
   final bool visibleToPlayers;
+
+  /// Current / maximum hit points. Null when the token has no HP tracked.
+  /// Only the GM's UI shows these (UI-level hiding, not a security boundary).
+  final int? hp;
+  final int? maxHp;
 
   factory MapToken.fromJson(Map<String, dynamic> json) {
     final charId = json['characterId'];
@@ -39,6 +46,8 @@ class MapToken {
       size: readDouble(json['size'], 1.0),
       colorHex: readString(json['colorHex'], '#D4AF37'),
       visibleToPlayers: readBool(json['visibleToPlayers'], true),
+      hp: json['hp'] == null ? null : readInt(json['hp'], 0),
+      maxHp: json['maxHp'] == null ? null : readInt(json['maxHp'], 0),
     );
   }
 
@@ -51,6 +60,8 @@ class MapToken {
     'size': size,
     'colorHex': colorHex,
     'visibleToPlayers': visibleToPlayers,
+    if (hp != null) 'hp': hp,
+    if (maxHp != null) 'maxHp': maxHp,
   };
 
   MapToken copyWith({
@@ -62,6 +73,9 @@ class MapToken {
     double? size,
     String? colorHex,
     bool? visibleToPlayers,
+    int? hp,
+    int? maxHp,
+    bool clearHp = false,
   }) => MapToken(
     id: id ?? this.id,
     characterId: characterId ?? this.characterId,
@@ -71,5 +85,7 @@ class MapToken {
     size: size ?? this.size,
     colorHex: colorHex ?? this.colorHex,
     visibleToPlayers: visibleToPlayers ?? this.visibleToPlayers,
+    hp: clearHp ? null : (hp ?? this.hp),
+    maxHp: clearHp ? null : (maxHp ?? this.maxHp),
   );
 }

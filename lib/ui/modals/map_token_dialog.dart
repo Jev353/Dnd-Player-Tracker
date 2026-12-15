@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../../models/map_token.dart';
 
@@ -24,9 +25,11 @@ class _AddTokenDialogState extends State<AddTokenDialog> {
   double _size = 1.0;
   String _color = '#E57373';
   bool _hidden = true;
+  final _maxHp = TextEditingController();
 
   @override
   void dispose() {
+    _maxHp.dispose();
     _label.dispose();
     super.dispose();
   }
@@ -61,6 +64,15 @@ class _AddTokenDialogState extends State<AddTokenDialog> {
                 DropdownMenuItem(value: 4.0, child: Text('Gargantuan (4)')),
               ],
               onChanged: (v) => setState(() => _size = v ?? _size),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _maxHp,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Hit points (optional, DM only)',
+              ),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -99,16 +111,108 @@ class _AddTokenDialogState extends State<AddTokenDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            MapToken(
-              label: _label.text.trim().isEmpty ? 'NPC' : _label.text.trim(),
-              size: _size,
-              colorHex: _color,
-              visibleToPlayers: !_hidden,
-            ),
-          ),
+          onPressed: () {
+            final maxHp = int.tryParse(_maxHp.text.trim());
+            Navigator.pop(
+              context,
+              MapToken(
+                label: _label.text.trim().isEmpty ? 'NPC' : _label.text.trim(),
+                size: _size,
+                colorHex: _color,
+                visibleToPlayers: !_hidden,
+                hp: maxHp != null && maxHp > 0 ? maxHp : null,
+                maxHp: maxHp != null && maxHp > 0 ? maxHp : null,
+              ),
+            );
+          },
           child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Result of [SetHpDialog]. A null [maxHp] means "stop tracking HP".
+class TokenHp {
+  const TokenHp({this.hp, this.maxHp});
+  final int? hp;
+  final int? maxHp;
+}
+
+/// GM dialog to edit a token's current and maximum HP.
+class SetHpDialog extends StatefulWidget {
+  const SetHpDialog({super.key, required this.token});
+
+  final MapToken token;
+
+  @override
+  State<SetHpDialog> createState() => _SetHpDialogState();
+}
+
+class _SetHpDialogState extends State<SetHpDialog> {
+  late final TextEditingController _hp = TextEditingController(
+    text: widget.token.hp?.toString() ?? '',
+  );
+  late final TextEditingController _maxHp = TextEditingController(
+    text: widget.token.maxHp?.toString() ?? '',
+  );
+
+  @override
+  void dispose() {
+    _hp.dispose();
+    _maxHp.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('HP: ${widget.token.label}'),
+      content: SizedBox(
+        width: 300,
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _hp,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(labelText: 'Current'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _maxHp,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(labelText: 'Max'),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, const TokenHp()),
+          child: const Text('Clear HP'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final max = int.tryParse(_maxHp.text.trim());
+            final cur = int.tryParse(_hp.text.trim());
+            if (max == null || max <= 0) {
+              Navigator.pop(context, const TokenHp());
+              return;
+            }
+            Navigator.pop(context, TokenHp(hp: cur ?? max, maxHp: max));
+          },
+          child: const Text('Save'),
         ),
       ],
     );

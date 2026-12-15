@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../models/map_scene.dart';
 import '../../models/map_token.dart';
+import '../../models/ping_event.dart';
 import '../../state/map_controller.dart';
 import 'fog_of_war_painter.dart';
 import 'grid_painter.dart';
+import 'map_overlays.dart';
 
 /// Parses '#RRGGBB' (or 'RRGGBB'); falls back to the theme gold.
 Color parseHexColor(String hex) {
@@ -33,7 +35,20 @@ class MapCanvas extends StatefulWidget {
     required this.currentCharacterId,
     this.onTokenMenu,
     this.revealMode = false,
+    this.measureMode = false,
+    this.pingerName = '',
+    this.playerHp,
   });
+
+  /// Looks up a player character's (current, max) HP by character id, or null
+  /// when unknown. Player HP is shown to everyone; monster HP only to the GM.
+  final ({int current, int max})? Function(String characterId)? playerHp;
+
+  /// Ruler tool: dragging measures distance (only used when the grid is on).
+  final bool measureMode;
+
+  /// Name shown on pings this client sends.
+  final String pingerName;
 
   /// GM "Reveal Area" brush: dragging on the map clears fog.
   final bool revealMode;
@@ -51,6 +66,19 @@ class MapCanvas extends StatefulWidget {
 
 class _MapCanvasState extends State<MapCanvas> {
   final TransformationController _transform = TransformationController();
+  Offset? _measureStart;
+  Offset? _measureEnd;
+
+  bool get _measuring => widget.measureMode && widget.scene.gridEnabled;
+
+  @override
+  void didUpdateWidget(MapCanvas old) {
+    super.didUpdateWidget(old);
+    if (!_measuring) {
+      _measureStart = null;
+      _measureEnd = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -129,6 +157,46 @@ class _MapCanvasState extends State<MapCanvas> {
     return true;
   }
 
+  /// HP to show under [token], or null for none. Player tokens use the live
+  /// character sheet and show to everyone; monsters use the token's own HP
+  /// and show to the GM only.
+  ({int current, int max})? _hpFor(MapToken token) {
+    final charId = token.characterId;
+    if (charId != null) return widget.playerHp?.call(charId);
+    final max = token.maxHp;
+    if (!widget.mapController.isGM || max == null || max <= 0) return null;
+    return (current: token.hp ?? max, max: max);
+  }
+
+  Widget _hpBar(({int current, int max}) value) {
+    final max = value.max < 1 ? 1 : value.max;
+    final hp = value.current.clamp(0, max);
+    final frac = hp / max;
+    final barColor = frac > 0.5
+        ? Colors.green
+        : (frac > 0.25 ? Colors.orange : Colors.red);
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: Colors.black87,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: barColor, width: 1.5),
+        ),
+        child: Text(
+          '$hp/$max',
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            color: barColor,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tokenWidget(BuildContext context, MapToken token) {
     final scene = widget.scene;
     final mc = widget.mapController;
@@ -192,6 +260,14 @@ class _MapCanvasState extends State<MapCanvas> {
                     ),
                   ),
                 ),
+                // Player HP: everyone. Monster HP: GM only (see _hpFor).
+                if (_hpFor(token) case final value?)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: -14,
+                    child: _hpBar(value),
+                  ),
                 if (ghost)
                   const Positioned(
                     right: -2,
@@ -216,7 +292,8 @@ class _MapCanvasState extends State<MapCanvas> {
     return InteractiveViewer(
       transformationController: _transform,
       // The brush needs the drag; zooming still works while revealing.
-      panEnabled: !(widget.revealMode && mc.isGM && scene.fogEnabled),
+      panEnabled:
+          !(widget.revealMode && mc.isGM && scene.fogEnabled) && !_measuring,
       constrained: false,
       minScale: 0.1,
       maxScale: 4.0,
@@ -235,6 +312,15 @@ class _MapCanvasState extends State<MapCanvas> {
                 ),
               ),
             ),
+          // Ping: long-press or right-click empty map. Below the tokens so
+          // token drags and the GM token menu keep working.
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onLongPressStart: (d) => _ping(d.localPosition),
+              onSecondaryTapUp: (d) => _ping(d.localPosition),
+            ),
+          ),
           for (final token in tokens) _tokenWidget(context, token),
           // Layer 4: Fog of War. Above the tokens so players cannot see
           // tokens standing in fogged areas; ignores pointer events.
@@ -269,8 +355,84 @@ class _MapCanvasState extends State<MapCanvas> {
                 ),
               ),
             ),
+          // Pings render above the fog so everyone sees them.
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder<List<PingEvent>>(
+                valueListenable: mc.pings,
+                builder: (context, pings, _) {
+                  final r = scene.gridSize * 1.5;
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (final p in pings)
+                        Positioned(
+                          key: ValueKey(p.id),
+                          left: p.x - r,
+                          top: p.y - r,
+                          child: PingRing(
+                            color: parseHexColor(p.colorHex),
+                            radius: r,
+                            duration: MapController.pingDuration,
+                            name: p.senderName,
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+          // Ruler: only on gridded maps; local to this client.
+          if (_measuring)
+            Positioned.fill(
+              child: MouseRegion(
+                cursor: SystemMouseCursors.precise,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (d) => setState(() {
+                    _measureStart = snapToCellCenter(
+                      d.localPosition,
+                      scene.gridSize,
+                    );
+                    _measureEnd = _measureStart;
+                  }),
+                  onPanUpdate: (d) => setState(
+                    () => _measureEnd = snapToCellCenter(
+                      d.localPosition,
+                      scene.gridSize,
+                    ),
+                  ),
+                  child: _measureStart == null || _measureEnd == null
+                      ? null
+                      : CustomPaint(
+                          painter: MeasurePainter(
+                            start: _measureStart!,
+                            end: _measureEnd!,
+                            transform: _transform,
+                            label: measureLabel(
+                              measureSquares(
+                                _measureStart!,
+                                _measureEnd!,
+                                scene.gridSize,
+                              ),
+                              battle: scene.category == MapCategory.battle,
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+            ),
         ],
       ),
+    );
+  }
+
+  void _ping(Offset scenePosition) {
+    widget.mapController.sendPing(
+      scenePosition,
+      senderName: widget.pingerName,
+      colorHex: widget.mapController.isGM ? '#E57373' : '#D4AF37',
     );
   }
 

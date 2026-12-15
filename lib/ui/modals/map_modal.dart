@@ -50,6 +50,9 @@ class _MapModalState extends State<MapModal> {
   /// GM "Reveal Area" brush is active.
   bool _revealMode = false;
 
+  /// Ruler tool is active (only takes effect on gridded maps).
+  bool _measureMode = false;
+
   MapController get _map => widget.mapController;
   CharacterController get _chars => widget.characterController;
 
@@ -170,6 +173,18 @@ class _MapModalState extends State<MapModal> {
     _map.addToken(token.copyWith(x: g * 2, y: g * 2));
   }
 
+  /// Live HP for a player's token: your own sheet, else the synced party copy.
+  ({int current, int max})? _playerHp(String characterId) {
+    final mine = _chars.active;
+    if (mine != null && mine.id == characterId) {
+      return (current: mine.hpCurrent, max: mine.hpMax);
+    }
+    for (final m in _chars.partyMembers) {
+      if (m.id == characterId) return (current: m.hpCurrent, max: m.hpMax);
+    }
+    return null;
+  }
+
   Future<void> _tokenMenu(MapToken token, Offset pos) async {
     final choice = await showMenu<String>(
       context: context,
@@ -181,9 +196,20 @@ class _MapModalState extends State<MapModal> {
             token.visibleToPlayers ? 'Hide from players' : 'Show to players',
           ),
         ),
+        const PopupMenuItem(value: 'hp', child: Text('Set HP...')),
         const PopupMenuItem(value: 'delete', child: Text('Delete token')),
       ],
     );
+    if (choice == 'hp') {
+      if (!mounted) return;
+      final result = await showDialog<TokenHp>(
+        context: context,
+        builder: (_) => SetHpDialog(token: token),
+      );
+      if (result != null) {
+        _map.setTokenHp(token.id, hp: result.hp, maxHp: result.maxHp);
+      }
+    }
     if (choice == 'toggle') _map.toggleTokenVisibility(token.id);
     if (choice == 'delete') _map.removeToken(token.id);
   }
@@ -282,6 +308,22 @@ class _MapModalState extends State<MapModal> {
                 icon: const Icon(Icons.warning_amber),
                 label: const Text('Force Takeover DM'),
               ),
+            Tooltip(
+              message: _map.activeScene?.gridEnabled == true
+                  ? 'Drag on the map to measure. Long-press or right-click to ping.'
+                  : 'The ruler needs a map with a grid. Long-press or right-click to ping.',
+              child: FilterChip(
+                avatar: const Icon(Icons.straighten, size: 16),
+                label: const Text('Ruler'),
+                selected: _measureMode,
+                onSelected: _map.activeScene?.gridEnabled == true
+                    ? (v) => setState(() {
+                        _measureMode = v;
+                        if (v) _revealMode = false;
+                      })
+                    : null,
+              ),
+            ),
             OutlinedButton.icon(
               onPressed: () => showDiceRollerDialog(
                 context,
@@ -486,7 +528,10 @@ class _MapModalState extends State<MapModal> {
         avatar: const Icon(Icons.brush, size: 16),
         label: const Text('Reveal Area (drag)'),
         selected: _revealMode,
-        onSelected: (v) => setState(() => _revealMode = v),
+        onSelected: (v) => setState(() {
+          _revealMode = v;
+          if (v) _measureMode = false;
+        }),
       ),
       Row(
         mainAxisSize: MainAxisSize.min,
@@ -606,6 +651,11 @@ class _MapModalState extends State<MapModal> {
                               currentCharacterId: _chars.active?.id,
                               onTokenMenu: _tokenMenu,
                               revealMode: _revealMode,
+                              measureMode: _measureMode,
+                              playerHp: _playerHp,
+                              pingerName: _map.isGM
+                                  ? 'DM'
+                                  : (_chars.active?.name ?? ''),
                             ),
                     ),
                   ),

@@ -8,6 +8,7 @@ import '../models/dice_roll_event.dart';
 import '../models/json_helpers.dart';
 import '../models/map_scene.dart';
 import '../models/map_token.dart';
+import '../models/ping_event.dart';
 import 'sync_service.dart';
 
 /// Pushes/pulls the shared party map via Supabase. No-ops when not configured.
@@ -26,9 +27,11 @@ class MapSyncService {
   void joinSession(
     String partyCode, {
     void Function(DiceRollEvent event)? onRemoteDiceRoll,
+    void Function(PingEvent event)? onRemotePing,
   }) {
     leaveSession();
     if (onRemoteDiceRoll != null) this.onRemoteDiceRoll = onRemoteDiceRoll;
+    if (onRemotePing != null) this.onRemotePing = onRemotePing;
     if (!isCloudSyncConfigured) return;
     final code = SyncService.normalizeRoom(partyCode);
     _channel = _supabase
@@ -39,7 +42,26 @@ class MapSyncService {
             this.onRemoteDiceRoll?.call(DiceRollEvent.fromJson(payload));
           },
         )
+        .onBroadcast(
+          event: 'ping',
+          callback: (payload) {
+            this.onRemotePing?.call(PingEvent.fromJson(payload));
+          },
+        )
         .subscribe();
+  }
+
+  /// Called when another player broadcasts a map ping.
+  void Function(PingEvent event)? onRemotePing;
+
+  /// Sends a map ping to everyone else in the party. Not stored anywhere.
+  Future<void> broadcastPing(PingEvent event) async {
+    if (_channel != null) {
+      await _channel!.sendBroadcastMessage(
+        event: 'ping',
+        payload: event.toJson(),
+      );
+    }
   }
 
   /// Leaves the realtime channel joined by [joinSession].

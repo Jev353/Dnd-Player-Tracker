@@ -10,6 +10,7 @@ import '../models/json_helpers.dart';
 import '../models/map_layer.dart';
 import '../models/map_scene.dart';
 import '../models/map_token.dart';
+import '../models/ping_event.dart';
 import '../services/map_sync_service.dart';
 import '../services/storage_service.dart';
 
@@ -388,6 +389,63 @@ class MapController extends ChangeNotifier {
     return event;
   }
 
+  // ---- Pings ----
+  /// How long a ping stays on screen.
+  static const Duration pingDuration = Duration(seconds: 3);
+  static const int _maxPings = 8;
+
+  /// Live pings. A separate notifier (not [notifyListeners]) so short-lived
+  /// pings never trigger the local map save.
+  final ValueNotifier<List<PingEvent>> pings = ValueNotifier<List<PingEvent>>(
+    const <PingEvent>[],
+  );
+  final Set<Timer> _pingTimers = <Timer>{};
+
+  void _handleIncomingPing(PingEvent event) {
+    if (_disposed) return;
+    // Only show pings made on the map this client is looking at.
+    if (event.sceneId != activeScene?.id) return;
+    if (pings.value.any((p) => p.id == event.id)) return;
+    final next = [...pings.value, event];
+    while (next.length > _maxPings) {
+      next.removeAt(0);
+    }
+    pings.value = next;
+    late final Timer timer;
+    timer = Timer(pingDuration, () {
+      _pingTimers.remove(timer);
+      if (_disposed) return;
+      pings.value = pings.value.where((p) => p.id != event.id).toList();
+    });
+    _pingTimers.add(timer);
+  }
+
+  /// Pings [scenePosition] on the active scene: shown locally and broadcast
+  /// to the party when connected.
+  Future<void> sendPing(
+    Offset scenePosition, {
+    required String senderName,
+    String colorHex = '#D4AF37',
+  }) async {
+    final scene = activeScene;
+    if (scene == null) return;
+    final event = PingEvent(
+      sceneId: scene.id,
+      x: scenePosition.dx,
+      y: scenePosition.dy,
+      senderName: senderName,
+      colorHex: colorHex,
+    );
+    _handleIncomingPing(event);
+    if (isInParty) {
+      try {
+        await _sync.broadcastPing(event);
+      } catch (e) {
+        debugPrint('broadcastPing failed: $e');
+      }
+    }
+  }
+
   // ---- Sync ----
   void _restartSubscription() {
     _sub?.cancel();
@@ -397,7 +455,11 @@ class MapController extends ChangeNotifier {
     final code = partyCode;
     if (code == null || !isSynced) return;
     try {
-      _sync.joinSession(code, onRemoteDiceRoll: _handleIncomingDiceRoll);
+      _sync.joinSession(
+        code,
+        onRemoteDiceRoll: _handleIncomingDiceRoll,
+        onRemotePing: _handleIncomingPing,
+      );
     } catch (e) {
       debugPrint('joinSession failed: $e');
     }
@@ -737,10 +799,14 @@ class MapController extends ChangeNotifier {
     for (final timer in _toastTimers) {
       timer.cancel();
     }
+    for (final timer in _pingTimers) {
+      timer.cancel();
+    }
     try {
       _sync.leaveSession();
     } catch (_) {}
     _disposed = true;
+    pings.dispose();
     super.dispose();
   }
 
@@ -1069,6 +1135,24 @@ class MapController extends ChangeNotifier {
     _updateToken(
       scene,
       token.copyWith(visibleToPlayers: !token.visibleToPlayers),
+    );
+    _pushNow();
+  }
+
+  /// GM only. Pass null [maxHp] to stop tracking HP for the token.
+  void setTokenHp(String tokenId, {int? hp, int? maxHp}) {
+    if (!isGM) return;
+    final scene = activeScene;
+    if (scene == null) return;
+    final token = _findToken(scene, tokenId);
+    if (token == null) return;
+    final max = maxHp == null ? null : (maxHp < 0 ? 0 : maxHp);
+    final cur = hp == null ? max : (hp < 0 ? 0 : hp);
+    _updateToken(
+      scene,
+      max == null
+          ? token.copyWith(clearHp: true)
+          : token.copyWith(hp: cur, maxHp: max),
     );
     _pushNow();
   }

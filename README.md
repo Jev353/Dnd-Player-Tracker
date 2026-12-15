@@ -1,6 +1,6 @@
 ﻿# D&D Player Tracker
 
-Offline Flutter desktop app for tracking D&D 5e characters: stats, HP, spells, weapons, items, notes and a bio. Each character is one JSON file in `Documents\DnDPlayerTracker\characters\`, auto-saved on every change. No network access.
+Offline Flutter desktop app for tracking D&D 5e characters: stats, HP, spells, weapons, items, notes and a bio. Each character is one JSON file in `Documents\DnDPlayerTracker\characters\`, auto-saved on every change.
 
 ## Run
 
