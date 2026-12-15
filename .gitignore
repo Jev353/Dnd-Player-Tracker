@@ -57,3 +57,4 @@ supabase_config.json
 !supabase_config.example.json
 
 images/*
+supabase/*
